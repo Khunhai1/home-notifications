@@ -44,7 +44,8 @@ python -m homenotif zones     # list your zones with the villages each NPA cover
 ```
 
 Email is only sent when the SMTP user and password are set and a notification address is saved on
-the settings page. Otherwise new matches are printed to the console.
+the settings page. Otherwise the job only logs how many new matches there are, and you see
+them on the dashboard. Logs never show the search or the listings, because they are public on a public repo.
 
 To move an old local setup (`config.toml` + `data/listings.db`) into the database:
 

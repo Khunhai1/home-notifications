@@ -1,6 +1,11 @@
-from homenotif import db, npa
+import logging
+
+import httpx
+
+from homenotif import db, notify, npa
 from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms
 from homenotif.models import Listing
+from homenotif.safelog import describe
 from homenotif.sources.email_alerts import listing_ref, parse_html
 
 SEARCH = {"min_rent": 0, "min_area": 0, "min_rooms": 2.5, "max_rooms": 4.5, "max_rent": 2500, "exclude_keywords": ["WG"]}
@@ -28,6 +33,22 @@ def test_parsers():
     assert parse_rent("CHF 2'150.– pro Monat") == 2150
     assert parse_rent("1'870.- pro Monat") == 1870
     assert parse_rent("CHF 950") == 950
+
+
+def test_logs_do_not_reveal_the_search(caplog, capsys):
+    caplog.set_level(logging.INFO)
+    listing = {"zone": 1, "source": "flatfox", "rent": 1234, "rooms": 3, "zipcode": 3011, "city": "Bern",
+               "title": "Secret flat", "url": "https://example.com/1"}
+    notify.send({"notify": {"enabled": False}}, [listing], "1 new flat matching your search")
+    out = caplog.text + "".join(capsys.readouterr())
+    assert "1 new flat" in out
+    assert not any(secret in out for secret in ("Secret", "1234", "1'234", "3011", "Bern", "example.com"))
+
+    response = httpx.Response(500, request=httpx.Request("GET", "https://example.com/?south=46.7"))
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        assert describe(e).startswith("HTTPStatusError 500") and "46.7" not in describe(e)
 
 
 def test_matches():

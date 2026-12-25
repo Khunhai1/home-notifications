@@ -8,6 +8,7 @@ from . import config, db, notify, npa
 from .matching import evaluate
 from .migrate import migrate
 from .models import Listing
+from .safelog import describe
 from .sources import anibis, email_alerts, flatfox
 
 log = logging.getLogger("homenotif")
@@ -33,8 +34,8 @@ def fetch_all(cfg, conn):
                 if db.insert(conn, listing, ok, zone, silent):
                     new += 1
                     matched += ok
-        except Exception:
-            log.exception("%s failed", name)
+        except Exception as e:
+            log.error("%s failed: %s", name, describe(e))
             continue
         db.set_state(conn, f"area:{name}", area)
         log.info("%s: %d new listings, %d match your criteria%s", name, new, matched,
@@ -61,8 +62,8 @@ def recheck_prices(cfg, conn):
             db.update_rent(conn, listing, ok, zone)
             changed += 1
             cheaper += ok
-    except Exception:
-        log.exception("flatfox price re-check failed")
+    except Exception as e:
+        log.error("flatfox price re-check failed: %s", describe(e))
         return
     db.set_state(conn, "recheck:flatfox", now.isoformat(timespec="seconds"))
     log.info("flatfox: %d prices changed, %d listings now within budget", changed, cheaper)

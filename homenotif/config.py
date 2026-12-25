@@ -42,7 +42,10 @@ def database_url():
 
 def load(conn):
     s = db.load_settings(conn)
-    check_zones(s["zones"])
+    try:
+        check_zones(s["zones"])
+    except SystemExit:  # its message names the zones, and the job's logs are public
+        raise SystemExit("the saved zones have an unknown or repeated NPA: fix them on the settings page") from None
     smtp_user = _env("HOMENOTIF_SMTP_USER")
     imap_user = _env("HOMENOTIF_IMAP_USER")
     return {

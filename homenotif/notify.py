@@ -31,13 +31,10 @@ templates.filters["when"] = _when
 
 
 def send(cfg, listings, subject):
-    """Email the listings, or print them when [notify] is disabled."""
+    """Email the listings, or only log how many there are when email is off."""
     n = cfg["notify"]
     if not n["enabled"]:
-        print(f"\n{subject}")
-        for l in listings:
-            print(f"  [zone {l['zone'] or '-'}] [{l['source']}] CHF {_chf(l['rent'])} | {l['rooms'] or '?'} rooms | "
-                  f"{l['zipcode'] or ''} {l['city'] or ''} | {l['title'][:60]}\n    {l['url']}")
+        log.info("%s (email is off, see the dashboard)", subject)
         return
     password = os.environ.get(n["password_env"])
     if not password:
@@ -57,4 +54,4 @@ def send(cfg, listings, subject):
         smtp.starttls()
         smtp.login(n["user"], password)
         smtp.send_message(msg)
-    log.info("sent email '%s' to %s", subject, n["to"])
+    log.info("sent email '%s'", subject)
