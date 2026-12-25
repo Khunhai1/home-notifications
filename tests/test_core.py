@@ -2,7 +2,7 @@ import logging
 
 import httpx
 
-from homenotif import db, notify, npa
+from homenotif import config, db, notify, npa
 from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms
 from homenotif.models import Listing
 from homenotif.safelog import describe
@@ -49,6 +49,39 @@ def test_logs_do_not_reveal_the_search(caplog, capsys):
         response.raise_for_status()
     except httpx.HTTPStatusError as e:
         assert describe(e).startswith("HTTPStatusError 500") and "46.7" not in describe(e)
+
+
+def test_email_is_sent_through_kmail(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            sent.append((host, port))
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            pass
+        def starttls(self):
+            sent.append("tls")
+        def login(self, user, password):
+            sent.append((user, password))
+        def send_message(self, msg):
+            sent.append(msg)
+
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
+    for name in ("HOST", "PORT", "FROM"):
+        monkeypatch.delenv(f"HOMENOTIF_SMTP_{name}", raising=False)
+    monkeypatch.setenv("HOMENOTIF_SMTP_USER", "alerts@example.com")
+    monkeypatch.setenv("HOMENOTIF_SMTP_PASSWORD", "pw")
+    settings = {"search": SEARCH, "zones": [], "anibis_urls": [], "notify_to": "me@example.com"}
+    monkeypatch.setattr(db, "load_settings", lambda conn: settings)
+    listing = {"zone": None, "source": "flatfox", "rent": 1234, "rooms": 3, "area": 60, "zipcode": 3011, "city": "Bern",
+               "street": "", "title": "Nice flat", "url": "https://example.com/1", "image_url": "", "published_at": "",
+               "first_seen": None}
+    notify.send(config.load(None), [listing], "1 new flat")
+    assert sent[:3] == [("mail.infomaniak.com", 587), "tls", ("alerts@example.com", "pw")]
+    assert sent[3]["To"] == "me@example.com" and sent[3]["From"] == "alerts@example.com"
+    assert "Nice flat" in sent[3].as_string()
 
 
 def test_matches():

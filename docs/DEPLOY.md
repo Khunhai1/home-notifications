@@ -26,10 +26,15 @@ The pieces and where they run:
 |---|---|
 | `DATABASE_URL` | fetch, digest |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | deploy-web |
-| `HOMENOTIF_SMTP_USER`, `HOMENOTIF_SMTP_PASSWORD` | email notifications (optional; e.g. a Gmail address + app password) |
-| `HOMENOTIF_IMAP_USER`, `HOMENOTIF_IMAP_PASSWORD` | reading portal alert emails (optional) |
+| `HOMENOTIF_SMTP_USER`, `HOMENOTIF_SMTP_PASSWORD` | email notifications (optional): full kMail address + device password |
+| `HOMENOTIF_IMAP_USER`, `HOMENOTIF_IMAP_PASSWORD` | reading portal alert emails (optional): can be the same address and password |
 
 Email is only sent once the SMTP secrets are set **and** a notification address is saved on the settings page.
+To check it: `gh workflow run digest.yml -f test=true` sends a test email.
+
+The mail servers default to Infomaniak kMail (`mail.infomaniak.com`). The password is a *device password*
+created for the address (Infomaniak shows it once), not the Infomaniak login. For another provider, set
+`HOMENOTIF_SMTP_HOST` and `HOMENOTIF_IMAP_HOST` in the workflows.
 
 ## 3. Cloudflare
 The API token needs: Account › Cloudflare Pages: Edit, Account › Workers Scripts: Edit, Account › Access: Apps and Policies: Edit,

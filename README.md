@@ -41,6 +41,7 @@ cp .env.example .env    # then fill in DATABASE_URL
 python -m homenotif migrate
 python -m homenotif fetch     # check all sources once, notify about new matches
 python -m homenotif digest    # email everything matched in the last 24 hours
+python -m homenotif test-email  # check the mail settings
 python -m homenotif zones     # list your zones with the villages each NPA covers
 ```
 

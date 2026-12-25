@@ -84,6 +84,14 @@ def digest(cfg, conn):
         log.info("digest: nothing new in the last 24 hours")
 
 
+def test_email(cfg, conn):
+    """Send up to three stored matches, to check the mail settings and see what an alert looks like."""
+    if not cfg["notify"]["enabled"]:
+        raise RuntimeError("email is off: set HOMENOTIF_SMTP_USER and HOMENOTIF_SMTP_PASSWORD, "
+                           "and save a notification address on the settings page")
+    notify.send(cfg, db.since(conn, datetime(2000, 1, 1, tzinfo=timezone.utc))[:3], "Test email from home-notifications")
+
+
 def show_zones(cfg):
     if not cfg["zones"]:
         print("No zones configured: listings from anywhere match.")
@@ -122,6 +130,7 @@ def main():
     sub.add_parser("migrate", help="apply pending database migrations")
     sub.add_parser("fetch", help="check all sources once and notify about new matches")
     sub.add_parser("digest", help="email everything matched in the last 24 hours")
+    sub.add_parser("test-email", help="send a test email with a few stored matches")
     sub.add_parser("zones", help="list the zones with the localities of each NPA")
     imp = sub.add_parser("import-local", help="copy settings and listings from an old local setup")
     imp.add_argument("--config", help="old config.toml")
@@ -150,3 +159,5 @@ def main():
             notify_pending(cfg, conn)
         elif args.command == "digest":
             digest(cfg, conn)
+        elif args.command == "test-email":
+            test_email(cfg, conn)
