@@ -27,7 +27,7 @@ The pieces and where they run:
 | `DATABASE_URL` | fetch, digest |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | deploy-web |
 | `HOMENOTIF_SMTP_USER`, `HOMENOTIF_SMTP_PASSWORD` | email notifications (optional): full kMail address + device password |
-| `HOMENOTIF_IMAP_USER`, `HOMENOTIF_IMAP_PASSWORD` | reading portal alert emails (optional): can be the same address and password |
+| `HOMENOTIF_IMAP_USER`, `HOMENOTIF_IMAP_PASSWORD` | reading portal alert emails from another mailbox (optional; by default the SMTP address and password are used) |
 
 Email is only sent once the SMTP secrets are set **and** a notification address is saved on the settings page.
 To check it: `gh workflow run digest.yml -f test=true` sends a test email.

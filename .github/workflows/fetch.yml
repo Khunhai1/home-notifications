@@ -28,5 +28,6 @@ jobs:
           HOMENOTIF_ANIBIS: ${{ vars.HOMENOTIF_ANIBIS || '0' }}
           HOMENOTIF_SMTP_USER: ${{ secrets.HOMENOTIF_SMTP_USER }}
           HOMENOTIF_SMTP_PASSWORD: ${{ secrets.HOMENOTIF_SMTP_PASSWORD }}
-          HOMENOTIF_IMAP_USER: ${{ secrets.HOMENOTIF_IMAP_USER }}
-          HOMENOTIF_IMAP_PASSWORD: ${{ secrets.HOMENOTIF_IMAP_PASSWORD }}
+          # Portal alerts arrive in the mailbox that sends the notifications, unless IMAP secrets name another one
+          HOMENOTIF_IMAP_USER: ${{ secrets.HOMENOTIF_IMAP_USER || secrets.HOMENOTIF_SMTP_USER }}
+          HOMENOTIF_IMAP_PASSWORD: ${{ secrets.HOMENOTIF_IMAP_PASSWORD || secrets.HOMENOTIF_SMTP_PASSWORD }}

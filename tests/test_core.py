@@ -6,6 +6,7 @@ from homenotif import config, db, notify, npa
 from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms
 from homenotif.models import Listing
 from homenotif.safelog import describe
+from homenotif.sources import email_alerts
 from homenotif.sources.email_alerts import listing_ref, parse_html
 
 SEARCH = {"min_rent": 0, "min_area": 0, "min_rooms": 2.5, "max_rooms": 4.5, "max_rent": 2500, "exclude_keywords": ["WG"]}
@@ -118,6 +119,35 @@ def test_alert_email():
     assert (h.source_id, h.rent, h.rooms, h.area, h.zipcode) == ("4001234567", 2150, 3.5, 82, 3007)
     assert h.url == "https://www.homegate.ch/mieten/4001234567"
     assert found["comparis"].source_id == "37536669" and found["comparis"].rent == 2400
+
+
+def test_only_mails_with_listings_are_marked_read(monkeypatch):
+    def mail(html):
+        return f"From: alert@homegate.ch\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}".encode()
+
+    mails = {b"1": mail('<a href="https://www.homegate.ch/activate?token=abc">Activate</a>'),
+             b"2": mail('<a href="https://www.homegate.ch/rent/4001234567">CHF 2150.- 3.5 rooms</a>'),
+             b"3": mail('<a href="https://www.anibis.ch/fr/vi/12345678">CHF 1400.- 3 pièces</a>')}
+    seen = []
+
+    class FakeIMAP:
+        def __init__(self, host): pass
+        def __enter__(self): return self
+        def __exit__(self, *exc): pass
+        def login(self, user, password): pass
+        def select(self, folder): pass
+        def search(self, *args): return "OK", [b" ".join(mails)]
+        def fetch(self, num, what):
+            assert "PEEK" in what
+            return "OK", [(b"", mails[num])]
+        def store(self, num, *args): seen.append(num)
+
+    monkeypatch.setattr(email_alerts.imaplib, "IMAP4_SSL", FakeIMAP)
+    monkeypatch.setenv("PW", "x")
+    cfg = {"email_alerts": {"host": "h", "user": "u", "password_env": "PW", "folder": "INBOX"}}
+    found = [(l.source, l.source_id, l.rent) for l in email_alerts.fetch(cfg)]
+    assert found == [("homegate", "4001234567", 2150), ("anibis", "12345678", 1400)]
+    assert seen == [b"2", b"3"]
 
 
 def test_db_dedup_and_notify(conn):

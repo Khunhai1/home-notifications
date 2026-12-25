@@ -7,8 +7,10 @@ price, rooms ...) is used to fill in the details.
 import email
 import email.policy
 import imaplib
+import logging
 import os
 import re
+from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlsplit
@@ -17,12 +19,15 @@ from ..matching import parse_area, parse_rent, parse_rooms, parse_zip
 from ..models import Listing
 from . import http_client
 
+log = logging.getLogger(__name__)
+
 PORTALS = {
     "immoscout24.ch": "immoscout24",
     "homegate.ch": "homegate",
     "comparis.ch": "comparis",
     "newhome.ch": "newhome",
     "flatfox.ch": "flatfox",
+    "anibis.ch": "anibis",
 }
 SKIP_RE = re.compile(
     r"unsubscribe|abmelden|abbestellen|d[ée]sabonn|d[ée]sinscri|disiscri|preferences|einstellungen|"
@@ -30,6 +35,7 @@ SKIP_RE = re.compile(
 LISTING_HINT_RE = re.compile(r"CHF|Fr\.|zimmer|pi[eè]ce|locali|rooms|m²|m2", re.I)
 MAX_RESOLVES = 30
 MAX_HOPS = 5
+DAYS = 7  # how far back to look for unread alerts
 
 
 class _Links(HTMLParser):
@@ -147,6 +153,11 @@ def parse_message(msg, client=None):
     yield from parse_html(body.get_content(), from_portal, client, published)
 
 
+def _imap_date(day):
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()  # strftime("%b") depends on the locale
+    return f"{day.day}-{months[day.month - 1]}-{day.year}"
+
+
 def fetch(cfg, known_ids=None):
     c = cfg["email_alerts"]
     password = os.environ.get(c["password_env"])
@@ -155,8 +166,15 @@ def fetch(cfg, known_ids=None):
     with imaplib.IMAP4_SSL(c["host"]) as imap, http_client() as client:
         imap.login(c["user"], password)
         imap.select(c["folder"])
-        _, data = imap.search(None, "UNSEEN")
-        for num in data[0].split():
-            _, parts = imap.fetch(num, "(RFC822)")  # also marks the mail as seen
+        _, data = imap.search(None, "UNSEEN", "SINCE", _imap_date(date.today() - timedelta(days=DAYS)))
+        nums = data[0].split()
+        alerts = 0
+        for num in nums:
+            _, parts = imap.fetch(num, "(BODY.PEEK[])")  # PEEK: leaves the mail unread
             msg = email.message_from_bytes(parts[0][1], policy=email.policy.default)
-            yield from parse_message(msg, client)
+            listings = list(parse_message(msg, client))
+            yield from listings
+            if listings:  # only now, once they are stored; other mails (activation links ...) stay unread for you
+                imap.store(num, "+FLAGS", "\\Seen")
+                alerts += 1
+        log.info("email alerts: %d unread mails, %d with listings", len(nums), alerts)

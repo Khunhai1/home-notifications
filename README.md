@@ -16,7 +16,7 @@ Setting it up from scratch is described in [docs/DEPLOY.md](docs/DEPLOY.md).
 |---|---|---|
 | Flatfox | Public JSON API | Searches the area around your zones. |
 | Anibis | Search pages (embedded JSON) | Uses the search URLs saved on the settings page. |
-| ImmoScout24, Homegate, Comparis, Newhome | Their own alert emails, read over IMAP | These sites block scrapers. Create saved searches there and send the alerts to a dedicated mailbox. |
+| ImmoScout24, Homegate, Comparis, Newhome, Anibis alerts | Their own alert emails, read over IMAP | These sites block scrapers. Create saved searches there and send the alerts to a dedicated mailbox. |
 
 ## How matching works
 
