@@ -1,9 +1,7 @@
 name: Fetch listings
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
-  workflow_dispatch:   # also started by the "Check now" button on the settings page
+  workflow_dispatch:   # started by the Cloudflare timer (timer/) and the "Check now" button on the settings page
 
 concurrency:
   group: fetch

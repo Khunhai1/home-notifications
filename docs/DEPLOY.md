@@ -4,7 +4,8 @@ The pieces and where they run:
 
 | Piece | Where | What it needs |
 |---|---|---|
-| Fetch job (every 15 min) + daily digest | GitHub Actions (`.github/workflows/fetch.yml`, `digest.yml`) | `DATABASE_URL`, optional SMTP/IMAP secrets |
+| Fetch job + daily digest | GitHub Actions (`.github/workflows/fetch.yml`, `digest.yml`) | `DATABASE_URL`, optional SMTP/IMAP secrets |
+| Timer that starts the fetch job at 07:00, 12:00, 16:00 and 20:00 Swiss time | Cloudflare Worker `home-notifications-timer` (`timer/`) | Worker secret `GITHUB_TOKEN` |
 | Database | Neon Postgres, `main` branch (plus a `dev` branch for local work and tests) | the schema in `migrations/`, applied by `python -m homenotif migrate` |
 | Dashboard + settings | Cloudflare Pages project `home-notifications`, deployed by `.github/workflows/deploy-web.yml` | Pages secrets below |
 | Login | Cloudflare Zero Trust Access app on `home-notifications.pages.dev` and `*.home-notifications.pages.dev` | an allow policy for your email, one-time PIN login |
@@ -31,7 +32,7 @@ The pieces and where they run:
 Email is only sent once the SMTP secrets are set **and** a notification address is saved on the settings page.
 
 ## 3. Cloudflare
-The API token needs: Account › Cloudflare Pages: Edit, Account › Access: Apps and Policies: Edit,
+The API token needs: Account › Cloudflare Pages: Edit, Account › Workers Scripts: Edit, Account › Access: Apps and Policies: Edit,
 Account › Access: Organizations, Identity Providers, and Groups: Edit.
 
 1. **Pages project** `home-notifications`, production branch `main`. Deploys come from GitHub
@@ -55,13 +56,24 @@ Account › Access: Organizations, Identity Providers, and Groups: Edit.
    - The dashboard also verifies the Access token itself (`web/src/hooks.server.ts`), so a request
      that somehow bypasses Access still gets 403.
 
-## "Check now" button (optional)
+## Timer and "Check now" button
 Create a fine-grained personal access token on GitHub:
 - Settings › Developer settings › Fine-grained tokens;
 - only this repository;
 - permission **Actions: Read and write**.
 
-Store it as the Pages secret `GITHUB_TOKEN`. Without it the button is hidden.
+**Timer**: open *Workers & Pages* once in the Cloudflare dashboard (this creates the account's `workers.dev`
+subdomain, which schedules need), then, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set:
+
+```bash
+web/node_modules/.bin/wrangler deploy -c timer/wrangler.toml
+```
+
+Store the token as the Worker's secret `GITHUB_TOKEN` (Worker › Settings › Variables and Secrets).
+To change the hours, edit `HOURS` in `timer/wrangler.toml` and deploy again.
+When the token expires the checks stop: the Worker's logs then show "GitHub answered 401".
+
+**"Check now"** (optional): also store it as the Pages secret `GITHUB_TOKEN`. Without it the button is hidden.
 
 ## Local development
 - Python: see the README; `.env` holds `DATABASE_URL`.

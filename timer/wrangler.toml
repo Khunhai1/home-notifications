@@ -1,0 +1,17 @@
+name = "home-notifications-timer"
+main = "timer.js"
+compatibility_date = "2026-11-01"
+workers_dev = false   # no public URL: it only runs on the schedule
+preview_urls = false
+
+[triggers]
+crons = ["0 * * * *"]   # every hour; HOURS decides which ones start a check
+
+[vars]
+HOURS = "7,12,16,20"   # Swiss time, summer and winter
+GITHUB_REPO = "Khunhai1/home-notifications"
+
+[observability]
+enabled = true
+
+# Secret, set with `wrangler secret put GITHUB_TOKEN`: may start this repo's workflows (Actions: read and write)

@@ -2,7 +2,8 @@
 
 Watches Swiss apartment listings and tells you about new ones that fit your criteria.
 
-- **GitHub Actions** checks the listing sites every 15 minutes and sends a daily digest.
+- **GitHub Actions** checks the listing sites at 07:00, 12:00, 16:00 and 20:00 Swiss time and sends a daily digest.
+- **A Cloudflare Worker** (`timer/`) starts those checks, because GitHub's own schedule runs hours late.
 - **Neon Postgres** stores the listings, your search criteria and your zones.
 - **A SvelteKit dashboard on Cloudflare Pages** shows the matches on a list and a map. It also has a
   settings page for the criteria and zones. Cloudflare Access protects it, so only your email can log in.

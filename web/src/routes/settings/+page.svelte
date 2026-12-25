@@ -27,7 +27,7 @@
 <main>
 	<h1>Settings</h1>
 	<p class="meta note">
-		Changes apply at the next check (every 15 min). Last check: {data.lastFetch
+		Changes apply at the next check (07:00, 12:00, 16:00 and 20:00). Last check: {data.lastFetch
 			? when(data.lastFetch)
 			: 'never'}.
 	</p>
