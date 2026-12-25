@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 from .models import Listing
 
@@ -67,7 +68,49 @@ def matches(l: Listing, s: dict) -> bool:
 
 
 def fingerprint(l: Listing):
-    """Same flat on two portals -> same fingerprint. Needs zip, rooms and rent."""
+    """Listings of the same flat share this. Different flats can too: see same_flat. Needs zip, rooms and rent."""
     if l.zipcode is None or l.rooms is None or l.rent is None:
         return None
     return f"{l.zipcode}|{l.rooms:g}|{round(l.rent / 10)}"
+
+
+STREET_WORDS = {"rte": "route", "ch": "chemin", "av": "avenue", "bd": "boulevard", "blvd": "boulevard",
+                "imp": "impasse", "pl": "place", "r": "rue", "st": "saint", "ste": "sainte", "str": "strasse"}
+FILLER = {"de", "du", "des", "la", "le", "les", "l", "d"}
+SAME_AREA = 2  # m2: portals round differently
+
+
+def parse_street(street):
+    """'Rte de la Glâne 114' -> ('route glane', '114'). Either part can be ''."""
+    text = unicodedata.normalize("NFKD", (street or "").lower().replace("ß", "ss"))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    number = re.search(r"\b(\d+)\s*([a-z]?)\b", text)
+    if number:
+        text = text[:number.start()]
+    words = [STREET_WORDS.get(w, w) for w in re.findall(r"[a-z]+", re.sub(r"str\b", "strasse", text))]
+    return " ".join(w for w in words if w not in FILLER), "".join(number.groups()) if number else ""
+
+
+def same_flat(a, b):
+    """Are two listings (mappings) with the same fingerprint the same flat? 2: same address, 1: probably, 0: no.
+    When in doubt on one site the answer is no: seeing a flat twice is better than missing one."""
+    (street_a, number_a), (street_b, number_b) = parse_street(a["street"]), parse_street(b["street"])
+    if street_a and street_b:
+        if street_a != street_b or (number_a and number_b and number_a != number_b):
+            return 0
+        if number_a and number_b:
+            return 2
+    # the address is missing or incomplete on one side: the size decides
+    if a["area"] and b["area"]:
+        return int(abs(float(a["area"]) - float(b["area"])) <= SAME_AREA)
+    return int(a["source"] != b["source"])
+
+
+def find_original(listing, groups):
+    """The id of the group (id -> its listings) that `listing` belongs to, or None. It must fit every listing in it."""
+    best, best_score = None, 0
+    for group_id, members in groups.items():
+        scores = [same_flat(listing, m) for m in members]
+        if all(scores) and max(scores) > best_score:
+            best, best_score = group_id, max(scores)
+    return best

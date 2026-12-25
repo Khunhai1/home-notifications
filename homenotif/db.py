@@ -1,11 +1,12 @@
 """Postgres storage. The schema itself lives in migrations/ (see migrate.py)."""
 from dataclasses import asdict
+from types import SimpleNamespace
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.numeric import FloatLoader
 
-from .matching import fingerprint
+from .matching import find_original, fingerprint
 from .models import Listing
 
 STATUSES = ("new", "favorite", "applied", "hidden")
@@ -90,25 +91,59 @@ def over_budget(conn, source, max_rent):
     return {r["source_id"]: r["rent"] for r in rows}
 
 
+def _original(conn, l: Listing, fp):
+    """The id of the stored listing that `l` is a duplicate of, or None."""
+    if not fp:
+        return None
+    groups = {}
+    for r in conn.execute("SELECT id, duplicate_of, source, street, area FROM listings WHERE fingerprint = %s "
+                          "AND NOT (source = %s AND source_id = %s) ORDER BY id", (fp, l.source, l.source_id)):
+        groups.setdefault(r["duplicate_of"] or r["id"], []).append(r)
+    return find_original(asdict(l), groups)
+
+
+def remerge(conn):
+    """Decide again which stored listings are duplicates, after the rules changed. Nothing is announced.
+    Returns (listings no longer duplicates, new duplicates)."""
+    split = merged = 0
+    with conn.transaction():
+        rows = conn.execute("SELECT id, source, street, area, zipcode, rooms, rent, fingerprint, duplicate_of, status "
+                            "FROM listings ORDER BY id FOR UPDATE").fetchall()
+        by_fingerprint = {}
+        for r in rows:
+            fp = fingerprint(SimpleNamespace(**r))
+            groups = by_fingerprint.setdefault(fp, {}) if fp else {}
+            original = find_original(r, groups)
+            if r["duplicate_of"] is None and r["status"] != "new":
+                original = None  # you marked it: keep it visible
+            groups.setdefault(original or r["id"], []).append(r)
+            if (fp, original) != (r["fingerprint"], r["duplicate_of"]):
+                conn.execute("UPDATE listings SET fingerprint = %s, duplicate_of = %s, "
+                             "notified_at = COALESCE(notified_at, now()) WHERE id = %s", (fp, original, r["id"]))
+                split += r["duplicate_of"] is not None and original is None
+                merged += r["duplicate_of"] is None and original is not None
+    return split, merged
+
+
 def update_rent(conn, l: Listing, matched: bool, zone):
     """Store a new rent. A listing that starts matching because it got cheaper is news: it is announced."""
+    fp = fingerprint(l)
     conn.execute(
-        "UPDATE listings SET rent = %s, matched = %s, zone = %s, "
+        "UPDATE listings SET rent = %s, matched = %s, zone = %s, fingerprint = %s, "
+        # a listing that others are duplicates of stays the original
+        "duplicate_of = CASE WHEN EXISTS (SELECT 1 FROM listings d WHERE d.duplicate_of = listings.id) "
+        "THEN NULL ELSE %s::bigint END, "
         "notified_at = CASE WHEN %s AND NOT matched THEN NULL ELSE notified_at END "
         "WHERE source = %s AND source_id = %s",
-        (l.rent, matched, zone, matched, l.source, l.source_id))
+        (l.rent, matched, zone, fp, _original(conn, l, fp), matched, l.source, l.source_id))
 
 
 def insert(conn, l: Listing, matched: bool, zone, silent: bool, status="new") -> bool:
     """Store a listing. Returns False if it was already known. `silent` stores it
     as already notified (used for the first import of a source)."""
     fp = fingerprint(l)
-    dup = conn.execute(
-        "SELECT id FROM listings WHERE fingerprint = %s AND duplicate_of IS NULL "
-        "AND NOT (source = %s AND source_id = %s) ORDER BY id LIMIT 1", (fp, l.source, l.source_id)
-    ).fetchone() if fp else None
     row = asdict(l) | {
-        "published_at": l.published_at or None, "fingerprint": fp, "duplicate_of": dup["id"] if dup else None,
+        "published_at": l.published_at or None, "fingerprint": fp, "duplicate_of": _original(conn, l, fp),
         "matched": matched, "zone": zone, "status": status,
     }
     columns = ", ".join(row)

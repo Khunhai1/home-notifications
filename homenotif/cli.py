@@ -131,6 +131,7 @@ def main():
     sub.add_parser("fetch", help="check all sources once and notify about new matches")
     sub.add_parser("digest", help="email everything matched in the last 24 hours")
     sub.add_parser("test-email", help="send a test email with a few stored matches")
+    sub.add_parser("remerge", help="decide again which stored listings are duplicates")
     sub.add_parser("zones", help="list the zones with the localities of each NPA")
     imp = sub.add_parser("import-local", help="copy settings and listings from an old local setup")
     imp.add_argument("--config", help="old config.toml")
@@ -147,6 +148,9 @@ def main():
             return
         if args.command == "import-local":
             import_local(conn, args.config, args.sqlite)
+        if args.command == "remerge":
+            log.info("remerge: %d listings are no longer duplicates, %d new duplicates", *db.remerge(conn))
+            return
         cfg = config.load(conn)
         changed = db.rematch(conn, lambda listing: evaluate(listing, cfg))
         if changed:

@@ -3,7 +3,7 @@ import logging
 import httpx
 
 from homenotif import config, db, notify, npa
-from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms
+from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms, parse_street, same_flat
 from homenotif.models import Listing
 from homenotif.safelog import describe
 from homenotif.sources import email_alerts
@@ -163,6 +163,53 @@ def test_db_dedup_and_notify(conn):
     assert db.pending(conn) == []
     dup = conn.execute("SELECT duplicate_of FROM listings WHERE source = 'homegate'").fetchone()
     assert dup["duplicate_of"] == pending[0]["id"]
+
+
+def test_same_flat():
+    assert parse_street("Rte de la Glâne 114") == parse_street("Route de la glane 114") == ("route glane", "114")
+    assert parse_street("Rue de l’Hôpital 35a") == parse_street("rue de l'Hôpital 35 A")
+    assert parse_street("Bahnhofstr. 5") == parse_street("Bahnhofstrasse 5")
+    assert parse_street(None) == ("", "")
+
+    def same(street_a, area_a, street_b, area_b, other_site=False):
+        return same_flat({"source": "flatfox", "street": street_a, "area": area_a},
+                         {"source": "homegate" if other_site else "flatfox", "street": street_b, "area": area_b})
+
+    assert same("Rue A 1", None, "Rue A 1", 50) == 2
+    assert not same("Rue A 1", 50, "Rue B 1", 50, other_site=True)
+    assert not same("Rue A 1", 50, "Rue A 2", 50, other_site=True)
+    assert same("Rue A", 50, "Rue A 2", 51) == 1  # house number missing: the size decides
+    assert same("", 50, "Rue A 1", 50) and not same("", 50, "Rue A 1", 60, other_site=True)
+    assert same("", None, "Rue A 1", 60, other_site=True) and not same("", None, "Rue A 1", 60)
+
+
+def duplicates(conn):
+    rows = conn.execute("SELECT d.source_id AS dup, o.source_id AS original FROM listings d "
+                        "JOIN listings o ON o.id = d.duplicate_of ORDER BY d.id")
+    return [(r["dup"], r["original"]) for r in rows]
+
+
+def test_different_addresses_are_not_merged(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011}
+    for source_id, street, area in (("1", "Rue A 1", 50), ("2", "Rue B 2", 50), ("3", "rue b 2", None)):
+        db.insert(conn, flat(source_id=source_id, street=street, area=area, **base), True, 1, silent=False)
+    # no address: could be either, joins the one whose size fits every listing in the group
+    db.insert(conn, flat(source="homegate", source_id="4", area=80, **base), True, 1, silent=False)
+    assert duplicates(conn) == [("3", "2")]
+    assert [r["source_id"] for r in db.pending(conn)] == ["1", "2", "4"]
+
+
+def test_remerge(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011}
+    for source_id, street in (("1", "Rue A 1"), ("2", "Rue B 2"), ("3", "Rue B 2")):
+        db.insert(conn, flat(source_id=source_id, street=street, **base), True, 1, silent=False)
+    conn.execute("UPDATE listings SET duplicate_of = (SELECT id FROM listings WHERE source_id = '1'), notified_at = NULL "
+                 "WHERE source_id <> '1'")  # what the old rule did
+    db.mark_notified(conn, [])
+    conn.execute("UPDATE listings SET notified_at = now()")
+    assert db.remerge(conn) == (1, 0)
+    assert duplicates(conn) == [("3", "2")]
+    assert db.pending(conn) == [] and db.remerge(conn) == (0, 0)
 
 
 def test_silent_insert_is_not_announced(conn):

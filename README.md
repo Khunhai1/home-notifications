@@ -26,7 +26,9 @@ Setting it up from scratch is described in [docs/DEPLOY.md](docs/DEPLOY.md).
   directory (`homenotif/data/npa.csv`).
 - **Criteria:** a listing must also satisfy rent, rooms and area, and contain none of the
   excluded keywords. Values a source doesn't provide count as a pass, including a missing postcode.
-- **Duplicates:** listings with the same postcode, room count and rent (to CHF 10) count as the same flat.
+- **Duplicates:** listings with the same postcode, room count and rent (to CHF 10) count as the same flat,
+  unless their addresses differ. Without a full address the size decides; if that is missing too, only listings
+  from two different sites are merged. After changing these rules, run `python -m homenotif remerge`.
   Only the first is announced; the dashboard shows the others as "also on".
 - **No floods of old listings:**
   - The first check of a site, and the first check after the zones change, only fills the database.
