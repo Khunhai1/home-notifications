@@ -29,7 +29,8 @@ def fetch_all(cfg, conn):
         silent = name != "email_alerts" and (not known or new_area)
         new = matched = 0
         try:
-            for listing in fetch(cfg, known):
+            online = set()
+            for listing in fetch(cfg, known, online) if name == "flatfox" else fetch(cfg, known):
                 ok, zone = evaluate(listing, cfg)
                 if db.insert(conn, listing, ok, zone, silent):
                     new += 1
@@ -38,9 +39,22 @@ def fetch_all(cfg, conn):
             log.error("%s failed: %s", name, describe(e))
             continue
         db.set_state(conn, f"area:{name}", area)
+        if name == "flatfox":
+            mark_offline(conn, name, online, area)
         log.info("%s: %d new listings, %d match your criteria%s", name, new, matched,
                  " (first import for these zones, no notification)" if silent and new else "")
     db.set_state(conn, "last_fetch", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+
+
+def mark_offline(conn, name, online, area):
+    """Hide what is no longer on the site, unless the site's list is less than half as long as last time for the same
+    area: then something is wrong with the list. If it stays that short, it counts from the next check on."""
+    last_area, _, last_count = (db.get_state(conn, f"online:{name}") or "").rpartition(":")
+    db.set_state(conn, f"online:{name}", f"{area}:{len(online)}")
+    if not online or (last_area == area and len(online) < int(last_count) / 2):
+        log.warning("%s: the list of online flats looks incomplete, not used to find offline ones", name)
+        return
+    log.info("%s: %d stored listings went offline, %d came back", name, *db.mark_online(conn, name, online))
 
 
 def recheck_prices(cfg, conn):
@@ -151,6 +165,7 @@ def main():
             import_local(conn, args.config, args.sqlite)
         if args.command == "remerge":
             log.info("remerge: %d listings are no longer duplicates, %d new duplicates", *db.remerge(conn))
+            db.choose_originals(conn)
             return
         if args.command in ("retag", "fetch"):
             retagged = db.retag(conn)
@@ -167,6 +182,9 @@ def main():
         elif args.command == "fetch":
             fetch_all(cfg, conn)
             recheck_prices(cfg, conn)
+            changed = db.choose_originals(conn)
+            if changed:
+                log.info("duplicates: %d flats now show another ad", changed)
             notify_pending(cfg, conn)
         elif args.command == "digest":
             digest(cfg, conn)

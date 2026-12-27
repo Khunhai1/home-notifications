@@ -2,7 +2,7 @@ import logging
 
 import httpx
 
-from homenotif import config, db, notify, npa
+from homenotif import cli, config, db, notify, npa
 from homenotif.matching import evaluate, fingerprint, matches, parse_rent, parse_rooms, parse_street, same_flat
 from homenotif.models import Listing
 from homenotif.safelog import describe
@@ -284,6 +284,104 @@ def test_tags_are_stored_and_refreshed(conn):
     assert db.retag(conn) == 0
     conn.execute("UPDATE listings SET tags = '{}'")
     assert db.retag(conn) == 1 and stored() == first
+
+
+def test_flatfox_takes_over_from_homegate(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011}
+    db.insert(conn, flat(source="homegate", source_id="400", **base), True, 1, silent=False)
+    db.insert(conn, flat(source="anibis", source_id="7", **base), True, 1, silent=False)
+    db.mark_notified(conn, [r["id"] for r in db.pending(conn)])
+    conn.execute("UPDATE listings SET status = 'favorite', first_seen = now() - interval '5 days' WHERE source_id = '400'")
+    db.insert(conn, flat(source_id="1", **base), True, 1, silent=False)
+    assert duplicates(conn) == [("7", "400"), ("1", "400")]
+    assert db.choose_originals(conn) == 1 and db.choose_originals(conn) == 0
+    assert duplicates(conn) == [("400", "1"), ("7", "1")]
+    assert db.pending(conn) == []  # announced already
+    main = conn.execute("SELECT status, first_seen < now() - interval '4 days' AS old FROM listings WHERE source_id = '1'").fetchone()
+    assert (main["status"], main["old"]) == ("favorite", True)
+    assert db.remerge(conn) == (0, 0) and duplicates(conn) == [("400", "1"), ("7", "1")]
+
+
+def test_new_flat_on_two_sites_is_announced_once_from_flatfox(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011}
+    db.insert(conn, flat(source="homegate", source_id="400", **base), True, 1, silent=False)
+    db.insert(conn, flat(source_id="1", **base), True, 1, silent=False)
+    db.choose_originals(conn)
+    assert [r["source"] for r in db.pending(conn)] == ["flatfox"]
+
+
+def test_an_ad_that_fits_is_not_replaced_by_one_that_does_not(conn):
+    db.insert(conn, flat(source="homegate", source_id="400", rent=1400, rooms=2.5, zipcode=3011), True, 1, silent=False)
+    db.insert(conn, flat(rent=1400, rooms=1.5, zipcode=3011, homegate_id="400"), False, 1, silent=False)
+    assert duplicates(conn) == [("1", "400")] and db.choose_originals(conn) == 0
+
+
+def offline(conn):
+    return {r["source_id"] for r in conn.execute("SELECT source_id FROM listings WHERE offline_since IS NOT NULL")}
+
+
+def hours_later(conn):
+    conn.execute("UPDATE listings SET missing_since = missing_since - interval '4 hours'")
+
+
+def test_offline_after_two_checks_and_back(conn):
+    for source_id in ("1", "2"):
+        db.insert(conn, flat(source_id=source_id), True, 1, silent=False)
+    db.insert(conn, flat(source="homegate", source_id="3"), True, 1, silent=False)
+    assert db.mark_online(conn, "flatfox", {"1"}) == (0, 0)
+    assert db.mark_online(conn, "flatfox", {"1"}) == (0, 0)  # "Check now" right after: too soon to be sure
+    hours_later(conn)
+    assert db.mark_online(conn, "flatfox", {"1"}) == (1, 0)
+    assert offline(conn) == {"2"}  # not the Homegate one: we can't know
+    assert [r["source_id"] for r in db.pending(conn)] == ["1", "3"]
+    assert db.mark_online(conn, "flatfox", {"1", "2"}) == (0, 1) and offline(conn) == set()
+
+
+def test_found_again_before_the_second_check(conn):
+    db.insert(conn, flat(), True, 1, silent=False)
+    db.mark_online(conn, "flatfox", {"9"})
+    hours_later(conn)
+    assert db.mark_online(conn, "flatfox", {"1"}) == (0, 0)
+    assert db.mark_online(conn, "flatfox", {"9"}) == (0, 0) and offline(conn) == set()
+
+
+def test_online_ad_replaces_the_offline_one(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011, "street": "Rue A 1"}
+    for source_id in ("1", "2"):
+        db.insert(conn, flat(source_id=source_id, **base), True, 1, silent=False)
+    db.mark_online(conn, "flatfox", {"2"})
+    hours_later(conn)
+    db.mark_online(conn, "flatfox", {"2"})
+    assert db.choose_originals(conn) == 1 and duplicates(conn) == [("1", "2")]
+
+
+def test_flat_advertised_again_is_news(conn):
+    base = {"rent": 1400, "rooms": 2.5, "zipcode": 3011, "street": "Rue A 1", "homegate_id": "400"}
+    db.insert(conn, flat(**base), True, 1, silent=False)
+    db.insert(conn, flat(source="homegate", source_id="400", rent=1400, rooms=2.5, zipcode=3011), True, 1, silent=False)
+    db.mark_notified(conn, [r["id"] for r in db.pending(conn)])
+    db.mark_online(conn, "flatfox", {"9"})
+    hours_later(conn)
+    db.mark_online(conn, "flatfox", {"9"})
+    db.insert(conn, flat(source_id="2", **base), True, 1, silent=False)
+    assert db.choose_originals(conn) == 0 and [r["source_id"] for r in db.pending(conn)] == ["2"]
+    conn.execute("UPDATE listings SET first_seen = now() + interval '1 day' WHERE source_id = '2'")
+    assert db.remerge(conn) == (0, 0) and duplicates(conn) == [("400", "1")]
+
+
+def test_short_list_is_ignored_once(conn):
+    ids = [str(n) for n in range(10)]
+    for source_id in ids:
+        db.insert(conn, flat(source_id=source_id), True, 1, silent=False)
+    missing = lambda: conn.execute("SELECT count(*) AS n FROM listings WHERE missing_since IS NOT NULL").fetchone()["n"]
+    cli.mark_offline(conn, "flatfox", set(ids), "3011")
+    cli.mark_offline(conn, "flatfox", set(), "3011")
+    assert missing() == 0
+    cli.mark_offline(conn, "flatfox", set(ids), "3011")
+    cli.mark_offline(conn, "flatfox", {"0"}, "3011")
+    assert missing() == 0
+    cli.mark_offline(conn, "flatfox", {"0"}, "3011")
+    assert missing() == 9
 
 
 def test_silent_insert_is_not_announced(conn):

@@ -114,37 +114,47 @@ def _homegate_key(source, source_id, homegate_id):
 
 
 def _original(conn, l: Listing, fp):
-    """The id of the stored listing that `l` is a duplicate of, or None."""
+    """The id of the stored listing that `l` is a duplicate of, or None. Flats that went offline don't count:
+    a new ad for one of them means it is available again, which is news."""
     key = _homegate_key(l.source, l.source_id, l.homegate_id)
     if key:
         same = conn.execute(
-            "SELECT coalesce(duplicate_of, id) AS id FROM listings WHERE NOT (source = %s AND source_id = %s) "
-            "AND ((source = 'homegate' AND source_id = %s) OR homegate_id = %s) ORDER BY id LIMIT 1",
+            "SELECT o.id FROM listings l JOIN listings o ON o.id = coalesce(l.duplicate_of, l.id) "
+            "WHERE NOT (l.source = %s AND l.source_id = %s) AND o.offline_since IS NULL "
+            "AND ((l.source = 'homegate' AND l.source_id = %s) OR l.homegate_id = %s) ORDER BY l.id LIMIT 1",
             (l.source, l.source_id, key, key)).fetchone()
         if same:
             return same["id"]
     if not fp:
         return None
     groups = {}
-    for r in conn.execute("SELECT id, duplicate_of, source, street, area FROM listings WHERE fingerprint = %s "
-                          "AND NOT (source = %s AND source_id = %s) ORDER BY id", (fp, l.source, l.source_id)):
-        groups.setdefault(r["duplicate_of"] or r["id"], []).append(r)
+    for r in conn.execute("SELECT o.id, l.source, l.street, l.area FROM listings l "
+                          "JOIN listings o ON o.id = coalesce(l.duplicate_of, l.id) WHERE l.fingerprint = %s "
+                          "AND NOT (l.source = %s AND l.source_id = %s) AND o.offline_since IS NULL ORDER BY l.id",
+                          (fp, l.source, l.source_id)):
+        groups.setdefault(r["id"], []).append(r)
     return find_original(asdict(l), groups)
 
 
 def remerge(conn):
     """Decide again which stored listings are duplicates, after the rules changed. Nothing is announced.
+    The ads shown now go first, so they stay the ones shown (see choose_originals).
     Returns (listings no longer duplicates, new duplicates)."""
     split = merged = 0
     with conn.transaction():
         rows = conn.execute("SELECT id, source, source_id, homegate_id, street, area, zipcode, rooms, rent, fingerprint, "
-                            "duplicate_of, status FROM listings ORDER BY id FOR UPDATE").fetchall()
+                            "duplicate_of, status, first_seen, offline_since FROM listings "
+                            "ORDER BY duplicate_of IS NOT NULL, id FOR UPDATE").fetchall()
         by_fingerprint, by_homegate = {}, {}
+        offline = {r["id"]: r["offline_since"] for r in rows if r["offline_since"]}
         for r in rows:
             fp = fingerprint(SimpleNamespace(**r))
             groups = by_fingerprint.setdefault(fp, {}) if fp else {}
             key = _homegate_key(r["source"], r["source_id"], r["homegate_id"])
-            original = by_homegate.get(key) or find_original(r, groups)
+            relisted = {i for i, since in offline.items() if since < r["first_seen"]}  # gone before this ad: see _original
+            original = by_homegate.get(key)
+            if original is None or original in relisted:
+                original = find_original(r, {i: g for i, g in groups.items() if i not in relisted})
             if r["duplicate_of"] is None and r["status"] != "new":
                 original = None  # you marked it: keep it visible
             groups.setdefault(original or r["id"], []).append(r)
@@ -156,6 +166,46 @@ def remerge(conn):
                 split += r["duplicate_of"] is not None and original is None
                 merged += r["duplicate_of"] is None and original is not None
     return split, merged
+
+
+def choose_originals(conn):
+    """Of the ads for one flat, show the one we know most about: one that fits the criteria, then Flatfox (full text,
+    and we see when it goes offline), online before offline. The mark you gave the flat moves along, and a flat that
+    was announced isn't announced again. Returns how many flats changed ad."""
+    with conn.transaction():
+        swaps = conn.execute(
+            "SELECT id AS old, best AS new FROM (SELECT id, duplicate_of, first_value(id) OVER ("
+            "  PARTITION BY coalesce(duplicate_of, id) ORDER BY matched DESC, "
+            "  (source = 'flatfox' AND offline_since IS NULL) DESC, (source = 'flatfox') DESC, "
+            "  duplicate_of IS NOT NULL, id) AS best FROM listings) ranked "
+            "WHERE duplicate_of IS NULL AND best <> id").fetchall()
+        for swap in swaps:
+            conn.execute(
+                "UPDATE listings n SET duplicate_of = NULL, "
+                "status = CASE WHEN o.status = 'new' THEN n.status ELSE o.status END, "
+                "notified_at = coalesce(o.notified_at, n.notified_at), first_seen = least(o.first_seen, n.first_seen) "
+                "FROM listings o WHERE o.id = %(old)s AND n.id = %(new)s", swap)
+            conn.execute("UPDATE listings SET duplicate_of = %(new)s, status = CASE WHEN id = %(old)s THEN 'new' ELSE status END "
+                         "WHERE id = %(old)s OR (duplicate_of = %(old)s AND id <> %(new)s)", swap)
+    return len(swaps)
+
+
+def mark_online(conn, source, online_ids):
+    """Record which stored listings of `source` are still online. One goes offline when two checks at least an hour
+    apart don't find it, and comes back as soon as it is found. Returns (went offline, came back)."""
+    ids = list(online_ids)
+    with conn.transaction():
+        back = conn.execute(
+            "WITH was AS (SELECT id, offline_since FROM listings WHERE source = %s AND source_id = ANY(%s) "
+            "AND missing_since IS NOT NULL) "
+            "UPDATE listings l SET missing_since = NULL, offline_since = NULL FROM was WHERE l.id = was.id "
+            "RETURNING was.offline_since", (source, ids)).fetchall()
+        gone = conn.execute(
+            "UPDATE listings SET offline_since = now() WHERE source = %s AND source_id <> ALL(%s) "
+            "AND offline_since IS NULL AND missing_since < now() - interval '1 hour'", (source, ids)).rowcount
+        conn.execute("UPDATE listings SET missing_since = now() WHERE source = %s AND source_id <> ALL(%s) "
+                     "AND missing_since IS NULL", (source, ids))
+    return gone, sum(r["offline_since"] is not None for r in back)
 
 
 def update_rent(conn, l: Listing, matched: bool, zone):
@@ -192,6 +242,7 @@ def pending(conn):
     """Matched listings nobody has been told about yet."""
     return conn.execute(
         "SELECT * FROM listings WHERE matched AND notified_at IS NULL AND duplicate_of IS NULL "
+        "AND offline_since IS NULL "
         "ORDER BY zone IS NULL, zone, id"
     ).fetchall()
 
@@ -206,5 +257,6 @@ def mark_notified(conn, ids):
 def since(conn, when):
     return conn.execute(
         "SELECT * FROM listings WHERE matched AND duplicate_of IS NULL AND status != 'hidden' "
+        "AND offline_since IS NULL "
         "AND first_seen >= %s ORDER BY zone IS NULL, zone, id DESC", (when,)
     ).fetchall()

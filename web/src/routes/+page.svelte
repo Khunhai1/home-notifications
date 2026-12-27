@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import LeafletMap, { type MapPoint } from '$lib/LeafletMap.svelte';
 	import { extraFilterCount, filterParams, FLOORS, PERIODS, SORTS, TAG_FILTERS, type Status, type TagName } from '$lib/filters';
-	import { chf, when, zoneColor } from '$lib/format';
+	import { chf, offlineLabel, when, zoneColor } from '$lib/format';
 	import { chips } from '$lib/tags';
 
 	let { data } = $props();
@@ -105,6 +105,16 @@
 					onchange={submit}
 				/>
 				include listings outside my criteria
+			</label>
+			<label>
+				<input
+					type="checkbox"
+					name="offline"
+					value="1"
+					checked={data.filter.includeOffline}
+					onchange={submit}
+				/>
+				show offline flats
 			</label>
 			<details class="more" open={extras > 0}>
 				<summary>More filters{extras ? ` (${extras})` : ''}</summary>
@@ -209,9 +219,10 @@
 
 	<div class="grid">
 		{#each data.listings as l (l.id)}
+			{@const gone = offlineLabel(l)}
 			<div
 				class="card"
-				class:dim={!l.matched}
+				class:dim={!l.matched || l.offline_since}
 				class:zoned={l.zone}
 				style:--z={zoneColor(l.zone)}
 				id="l{l.id}"
@@ -236,6 +247,7 @@
 						</div>
 					{/if}
 					<div class="meta">
+						{#if gone}<span class="badge gone" title={gone.why}>{gone.text}</span>{/if}
 						{#if l.zone}<span class="badge zone">Zone {l.zone}</span>{/if}
 						<span class="badge">{l.source}</span>
 						{#each l.also_on as d (d.url)}
@@ -274,6 +286,7 @@
 	.card { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; scroll-margin-top:12px; }
 	.card.dim { opacity:.55; }
 	.card.zoned { border-top:4px solid var(--z); }
+	.badge.gone { color:var(--error); border-color:var(--error); cursor:help; }
 	.card:target { outline:2px solid var(--accent); }
 	.card img { width:100%; height:170px; object-fit:cover; display:block; background:var(--line); }
 	.body { padding:10px 12px; flex:1; }

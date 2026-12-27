@@ -41,6 +41,8 @@ export interface ListingFilter {
 	zone: number;
 	source: string;
 	includeUnmatched: boolean;
+	/** also show flats that are no longer online (favorites and applications always are) */
+	includeOffline: boolean;
 	sort: Sort;
 	/** case-insensitive text in title, description, street, city or postcode; '' = any */
 	q: string;
@@ -73,6 +75,7 @@ export function parseFilter(p: URLSearchParams): ListingFilter {
 		zone: Math.trunc(positive(p.get('zone'))),
 		source: p.get('source') ?? '',
 		includeUnmatched: p.get('all') === '1',
+		includeOffline: p.get('offline') === '1',
 		sort: sort in SORTS ? sort : 'newest',
 		q: (p.get('q') ?? '').trim().slice(0, 100),
 		maxRent: positive(p.get('max_rent')),
@@ -92,6 +95,7 @@ export function filterParams(f: ListingFilter, over: Record<string, string> = {}
 		zone: f.zone ? String(f.zone) : '',
 		source: f.source,
 		all: f.includeUnmatched ? '1' : '',
+		offline: f.includeOffline ? '1' : '',
 		sort: f.sort === 'newest' ? '' : f.sort,
 		q: f.q,
 		max_rent: f.maxRent ? String(f.maxRent) : '',

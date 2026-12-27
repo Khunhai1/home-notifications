@@ -92,13 +92,16 @@ def _details(client, pks):
             yield _to_listing(item)
 
 
-def fetch(cfg, known_ids):
+def fetch(cfg, known_ids, online=None):
+    """New listings. The ids of everything online in the search area are added to the set `online`."""
     npas = all_npas(cfg)
     if not npas:
         raise RuntimeError("flatfox needs at least one [[zones]] entry to know where to search")
     with http_client(USER_AGENT) as client:
         # the box around all zones; listings in it but outside the zones are filtered out later
         pins = _pins(client, npa.bbox(npas), cfg["flatfox"]["categories"])
+        if online is not None:
+            online.update(str(pk) for pk in pins)
         # Every unknown listing is fetched, whatever its price: the pin's price_display is sometimes
         # CHF 400-500 above the real rent, so filtering on it dropped flats that match.
         new = sorted(pk for pk in pins if str(pk) not in known_ids)

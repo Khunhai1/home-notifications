@@ -22,6 +22,8 @@ export interface Listing {
 	image_url: string;
 	date: string;
 	matched: boolean;
+	/** when it disappeared from its site, null while online or unknown */
+	offline_since: string | null;
 	zone: number | null;
 	status: Status;
 	also_on: { source: string; url: string }[];
@@ -56,10 +58,10 @@ const listingsQuery = (sql: Sql, f: ListingFilter) => {
 	const floor = f.floor ? FLOORS[f.floor] : null;
 	return sql`
 	SELECT l.id, l.source, l.url, l.title, l.rent, l.rooms, l.area, l.zipcode, l.city, l.street,
-	       l.lat, l.lon, l.image_url, COALESCE(l.published_at, l.first_seen) AS date, l.matched,
+	       l.lat, l.lon, l.image_url, COALESCE(l.published_at, l.first_seen) AS date, l.matched, l.offline_since,
 	       l.zone, l.status,
 	       (SELECT COALESCE(json_agg(json_build_object('source', d.source, 'url', d.url) ORDER BY d.id), '[]')
-	          FROM listings d WHERE d.duplicate_of = l.id) AS also_on,
+	          FROM listings d WHERE d.duplicate_of = l.id AND d.offline_since IS NULL) AS also_on,
 	       t.tags
 	FROM listings l
 	CROSS JOIN LATERAL (
@@ -69,6 +71,7 @@ const listingsQuery = (sql: Sql, f: ListingFilter) => {
 	WHERE l.duplicate_of IS NULL
 	  AND (${f.includeUnmatched} OR l.matched)
 	  AND (CASE WHEN ${f.status} = '' THEN l.status <> 'hidden' ELSE l.status = ${f.status} END)
+	  AND (${f.includeOffline} OR l.offline_since IS NULL OR l.status IN ('favorite', 'applied'))
 	  AND (${f.zone}::int = 0 OR l.zone = ${f.zone}::int)
 	  AND (${f.source} = '' OR l.source = ${f.source})
 	  AND (${f.maxRent}::numeric = 0 OR l.rent <= ${f.maxRent}::numeric)
@@ -142,6 +145,7 @@ export async function dashboard(sql: Sql, filter: ListingFilter) {
 				image_url: r.image_url,
 				date: iso(r.date)!,
 				matched: r.matched,
+				offline_since: iso(r.offline_since),
 				zone: num(r.zone),
 				status: r.status,
 				also_on: r.also_on,
@@ -155,7 +159,9 @@ export async function dashboard(sql: Sql, filter: ListingFilter) {
 }
 
 export async function setStatus(sql: Sql, id: number, status: Status) {
-	await sql`UPDATE listings SET status = ${status} WHERE id = ${id}`;
+	// the page may be older than the last check: mark the ad that is shown for the flat now
+	await sql`UPDATE listings SET status = ${status}
+		WHERE id = (SELECT COALESCE(duplicate_of, id) FROM listings WHERE id = ${id})`;
 }
 
 export async function settingsPage(sql: Sql) {

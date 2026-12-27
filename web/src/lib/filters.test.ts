@@ -10,6 +10,7 @@ describe('parseFilter', () => {
 			zone: 0,
 			source: '',
 			includeUnmatched: false,
+			includeOffline: false,
 			sort: 'newest',
 			q: '',
 			maxRent: 0,
@@ -23,12 +24,13 @@ describe('parseFilter', () => {
 	});
 
 	it('reads every filter', () => {
-		const f = parse('status=favorite&zone=2&source=flatfox&all=1&sort=ppm2&q=+balkon+&max_rent=1500&min_rooms=2.5&min_area=50&days=7&tags=pets%2Cbalcony&floor=1up&unmentioned=1');
+		const f = parse('status=favorite&zone=2&source=flatfox&all=1&offline=1&sort=ppm2&q=+balkon+&max_rent=1500&min_rooms=2.5&min_area=50&days=7&tags=pets%2Cbalcony&floor=1up&unmentioned=1');
 		expect(f).toEqual({
 			status: 'favorite',
 			zone: 2,
 			source: 'flatfox',
 			includeUnmatched: true,
+			includeOffline: true,
 			sort: 'ppm2',
 			q: 'balkon',
 			maxRent: 1500,
@@ -61,7 +63,7 @@ describe('parseFilter', () => {
 describe('filterParams', () => {
 	it('leaves out defaults and round-trips', () => {
 		expect(filterParams(parse(''))).toBe('');
-		const query = 'zone=1&sort=price&max_rent=1400&days=3&tags=parking,lift&floor=0&unmentioned=1';
+		const query = 'zone=1&sort=price&max_rent=1400&days=3&offline=1&tags=parking,lift&floor=0&unmentioned=1';
 		expect(parse(filterParams(parse(query)))).toEqual(parse(query));
 	});
 

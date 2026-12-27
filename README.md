@@ -29,13 +29,17 @@ Setting it up from scratch is described in [docs/DEPLOY.md](docs/DEPLOY.md).
 - **Duplicates:** listings with the same postcode, room count and rent (to CHF 10) count as the same flat,
   unless their addresses differ. Without a full address the size decides; if that is missing too, only listings
   from two different sites are merged. After changing these rules, run `python -m homenotif remerge`.
-  Only the first is announced; the dashboard shows the others as "also on".
+  A flat is announced once. The dashboard shows the Flatfox ad if there is one, because it has the most details,
+  and the others as "also on".
   Listings that share a Homegate id (Flatfox often gives it) are always the same flat.
 - **Tags:** floor, balcony, garden, parking, garage, lift and pets come from the site's own feature list and from
   the text of the ad (French, German, Italian, English). A tag is yes, no or not mentioned; unclear sentences count
   as not mentioned, and hovering a tag shows where it comes from. The rules are in `homenotif/tags.py`, the sentences
   they must get right in `tests/test_tags.py`. Every check re-tags the stored listings. Tags only filter the
   dashboard, not the emails.
+- **Offline flats:** every check compares the stored Flatfox listings with everything online in the area. A listing
+  that two checks don't find is hidden from the dashboard, unless you marked it as favorite or applied; "show offline
+  flats" brings the others back. The other sites can't be checked, so their ads are only labelled after 30 days.
 - **No floods of old listings:**
   - The first check of a site, and the first check after the zones change, only fills the database.
     Notifications start with listings that appear after that.
