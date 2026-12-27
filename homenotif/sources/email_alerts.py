@@ -36,6 +36,7 @@ SKIP_RE = re.compile(
     r"privacy|datenschutz|impressum", re.I)
 LISTING_HINT_RE = re.compile(r"CHF|Fr\.|zimmer|pi[eè]ce|locali|rooms|m²|m2", re.I)
 ADDRESS_RE = re.compile(r"(\S.*?)[\s,]+[1-9]\d{3}\s+([A-ZÀ-Ý][^\d,]+)")  # "Rue Neuve 3, 1700 Fribourg"
+MIN_PHOTO = 60  # pixels
 MAX_RESOLVES = 30
 MAX_HOPS = 5
 DAYS = 7  # how far back to look for alerts
@@ -44,7 +45,7 @@ ATTEMPTS = 3  # the mail server sometimes drops the connection
 
 
 class _Links(HTMLParser):
-    """Collects (href, visible text, start, end) for every <a>; start and end are positions in `texts`."""
+    """Collects (href, visible text, picture, start, end) for every <a>; start and end are positions in `texts`."""
 
     def __init__(self):
         super().__init__()
@@ -59,9 +60,12 @@ class _Links(HTMLParser):
         if tag in ("style", "script", "title"):
             self._hidden = tag
         if tag == "a" and attrs.get("href"):
-            self._href, self._text, self._start = attrs["href"], [], len(self.texts)
-        elif tag == "img" and self._href and attrs.get("alt"):
-            self._text.append(attrs["alt"])
+            self._href, self._text, self._image, self._start = attrs["href"], [], "", len(self.texts)
+        elif tag == "img" and self._href:
+            if attrs.get("alt"):
+                self._text.append(attrs["alt"])
+            if not self._image and _is_photo(attrs):
+                self._image = attrs["src"]
 
     def handle_data(self, data):
         if self._hidden:
@@ -74,8 +78,14 @@ class _Links(HTMLParser):
         if tag == self._hidden:
             self._hidden = None
         if tag == "a" and self._href:
-            self.links.append((self._href, _squash(self._text), self._start, len(self.texts)))
+            self.links.append((self._href, _squash(self._text), self._image, self._start, len(self.texts)))
             self._href = None
+
+
+def _is_photo(attrs):
+    """A picture on the web (not one attached to the mail), and not a small icon or a tracking pixel."""
+    sizes = [int(m[0]) for k in ("width", "height") if (m := re.match(r"\d+(?!\d*\s*%)", attrs.get(k) or ""))]
+    return (attrs.get("src") or "").startswith("https://") and all(size >= MIN_PHOTO for size in sizes)
 
 
 def _squash(texts):
@@ -137,9 +147,9 @@ def _resolve(url, client):
 def parse_html(html, from_portal=False, client=None, published_at=""):
     parser = _Links()
     parser.feed(html)
-    found = {}  # (source, id) -> {"url", "texts": link texts, "start", "end"}
+    found = {}  # (source, id) -> {"url", "texts": link texts, "image", "start", "end"}
     resolves = 0
-    for href, text, start, end in parser.links:
+    for href, text, image, start, end in parser.links:
         if SKIP_RE.search(href) or SKIP_RE.search(text):
             continue
         ref = listing_ref(href)
@@ -147,8 +157,9 @@ def parse_html(html, from_portal=False, client=None, published_at=""):
             resolves += 1
             ref = _resolve(href, client)
         if ref:
-            entry = found.setdefault(ref[:2], {"url": ref[2], "texts": [], "start": start})
+            entry = found.setdefault(ref[:2], {"url": ref[2], "texts": [], "image": "", "start": start})
             entry["end"] = end
+            entry["image"] = entry["image"] or image
             if text and text not in entry["texts"]:
                 entry["texts"].append(text)
     starts = [entry["start"] for entry in found.values()]
@@ -171,6 +182,7 @@ def parse_html(html, from_portal=False, client=None, published_at=""):
             zipcode=parse_zip(context),
             street=address[1] if address else "",
             city=address[2].strip() if address else "",
+            image_url=entry["image"],
             published_at=published_at,
         )
 

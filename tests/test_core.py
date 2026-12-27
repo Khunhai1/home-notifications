@@ -134,7 +134,7 @@ class FakeClient:
 def test_homegate_layout():
     """Tracking links only, with the price, size and rooms next to the links; then the search criteria."""
     def block(n, price, street, zip_town, size, rooms):
-        return (f'<a href="https://t.example/img{n}"><img alt=""></a><td>CHF {price}.–</td>'
+        return (f'<a href="https://t.example/img{n}"><img src="https://t.example/i.png" width="16"><img src="https://media.example/{n}.jpg" width="100%" alt=""></a><td>CHF {price}.–</td>'
                 f'<a href="https://t.example/addr{n}"><span>{street}</span><span>{zip_town}</span></a>'
                 f'<td>{size} m<sup>2</sup></td><td>{rooms} pièces</td><a href="https://t.example/go{n}">Découvrir l\'annonce</a>')
 
@@ -150,6 +150,7 @@ def test_homegate_layout():
     assert (a.source, a.source_id, a.rent, a.rooms, a.area, a.zipcode) == ("homegate", "4000000001", 1450, 3.5, 78, 1723)
     assert (a.street, a.city, a.title) == ("Rte Haute-Rive 9", "Marly", "Rte Haute-Rive 9 1723 Marly")
     assert (b.source_id, b.rent, b.rooms, b.area, b.zipcode, b.street) == ("4000000002", 1700, 4, 91, 1700, "Rue Neuve 4")
+    assert (a.image_url, b.image_url) == ("https://media.example/1.jpg", "https://media.example/2.jpg")  # not the icon
 
 
 def test_dropped_mail_connection_is_retried(monkeypatch):
