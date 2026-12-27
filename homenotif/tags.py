@@ -8,7 +8,8 @@ import re
 
 WORDS = {
     "balcony": r"balcons?|terrasses?|loggias?|balkone?n?|terrassen|loggien|balcon[ei]|terrazz[ae]|balcon(?:y|ies)|terraces?",
-    "garden": r"(?<!des )jardins?(?! d[’']enfants?| d[’']hiver| botanique| public)|jardinets?|gärten|garten(?:sitzplatz|anteil)?"
+    # not "balcon donnant sur le jardin"
+    "garden": r"(?<!des )(?<!sur le )(?<!sur les )(?<!sur un )jardins?(?! d[’']enfants?| d[’']hiver| botanique| public)|jardinets?|gärten|(?<!auf den )(?<!in den )garten(?:sitzplatz|anteil)?"
               r"|giardin[oi]|gardens?",
     "parking": r"(?:places?|pl\.?) de parcs?|places? de (?:stationnement|parking)|parkings?|stationnement"
                r"|(?:aussen|außen|innen|tiefgaragen|auto|garagen)?-?(?:park|abstell|einstell)pl(?:atz|ätze|ätzen)"
@@ -163,6 +164,9 @@ def tag(listing):
             value, why = True, stated
         if value is not None:
             tags[name] = {"value": value, "why": why}
+    # the ad says there's no parking for this flat: the garage in the list is the building's
+    if not tags.get("parking", {}).get("value", True) and tags.get("garage", {}).get("why") == stated:
+        del tags["garage"]
     # Flatfox has a single "balcony or garden" feature: a balcony, unless the text only speaks of a garden
     if "balcony_or_garden" in features and "balcony" not in tags and not tags.get("garden", {}).get("value"):
         tags["balcony"] = {"value": True, "why": f"{stated} (balcony or garden)"}

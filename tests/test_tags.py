@@ -109,6 +109,7 @@ SENTENCES = [
     ("pets", "We do not accept pets", N),
     ("garden", "Appartement avec jardin privatif", Y), ("garden", "Pas de jardin", N),
     ("garden", "Balcon, à deux pas du jardin d'enfants", U), ("garden", "Kein Balkon, aber grosser Garten", Y),
+    ("garden", "Grand balcon donnant sur le jardin", U), ("garden", "Balkon mit Blick auf den Garten", U),
     ("garden", "Appartement en rez-de-jardin", U), ("garden", "Situé à la rue des Jardins 5", U),
     ("lift", "Ascenseur, à deux pas de la gare", Y), ("lift", "Immeuble avec ascenseur et sans vis-à-vis", Y),
     ("parking", "Le loyer ne comprend pas la place de parc", U),
@@ -148,6 +149,11 @@ def test_stated_features_and_text_together():
 def test_text_that_says_no_beats_the_feature_list():
     found = tags.tag(listing(features=["balcony_or_garden"], description="Pas de balcon, sans terrasse"))
     assert found["balcony"]["value"] is False
+
+
+def test_no_parking_for_this_flat_beats_the_garage_of_the_building():
+    found = tags.tag(listing(features=["garage"], description="Il n'y a pas de places de parking pour ce logement."))
+    assert found["parking"]["value"] is False and "garage" not in found
 
 
 def test_balcony_or_garden():
