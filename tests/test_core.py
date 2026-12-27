@@ -121,6 +121,53 @@ def test_alert_email():
     assert found["comparis"].source_id == "37536669" and found["comparis"].rent == 2400
 
 
+class FakeClient:
+    """Answers like SendGrid; opening a page of the portal is an error."""
+    def __init__(self, targets):
+        self.targets = targets
+
+    def get(self, url, follow_redirects):
+        assert "homegate.ch" not in url, "opened a page of the portal"
+        return httpx.Response(302, headers={"location": self.targets[url]}, request=httpx.Request("GET", url))
+
+
+def test_homegate_layout():
+    """Tracking links only, with the price, size and rooms next to the links; then the search criteria."""
+    def block(n, price, street, zip_town, size, rooms):
+        return (f'<a href="https://t.example/img{n}"><img alt=""></a><td>CHF {price}.–</td>'
+                f'<a href="https://t.example/addr{n}"><span>{street}</span><span>{zip_town}</span></a>'
+                f'<td>{size} m<sup>2</sup></td><td>{rooms} pièces</td><a href="https://t.example/go{n}">Découvrir l\'annonce</a>')
+
+    html = ("<title>9 pièces</title><td>Nouvelle annonce</td>"
+            + block(1, "1’450", "Rte Haute-Rive 9", "1723 Marly", 78, "3.5")
+            + block(2, "1’700", "Rue Neuve 4", "1700 Fribourg", 91, 4)
+            + '<td>Pièces: min 2, max 4.5</td><td>max CHF 1’800.–</td>'
+              '<a href="https://t.example/manage">Gérer l’alerte</a><a href="https://t.example/del">Supprimer l’alerte</a>')
+    targets = {f"https://t.example/{k}{n}": f"https://www.homegate.ch/louer/400000000{n}?utm=x"
+               for n in (1, 2) for k in ("img", "addr", "go")}
+    targets["https://t.example/manage"] = "https://www.homegate.ch/alerts/manage"
+    a, b = parse_html(html, from_portal=True, client=FakeClient(targets))
+    assert (a.source, a.source_id, a.rent, a.rooms, a.area, a.zipcode) == ("homegate", "4000000001", 1450, 3.5, 78, 1723)
+    assert (a.street, a.city, a.title) == ("Rte Haute-Rive 9", "Marly", "Rte Haute-Rive 9 1723 Marly")
+    assert (b.source_id, b.rent, b.rooms, b.area, b.zipcode, b.street) == ("4000000002", 1700, 4, 91, 1700, "Rue Neuve 4")
+
+
+def test_dropped_mail_connection_is_retried(monkeypatch):
+    tries = []
+
+    def read(c, password):
+        tries.append(1)
+        if len(tries) < 3:
+            raise email_alerts.imaplib.IMAP4.abort("dropped")
+        yield "listing"
+
+    monkeypatch.setattr(email_alerts, "_read_mailbox", read)
+    monkeypatch.setattr(email_alerts.time, "sleep", lambda s: None)
+    monkeypatch.setenv("PW", "x")
+    assert list(email_alerts.fetch({"email_alerts": {"password_env": "PW"}})) == ["listing"]
+    assert len(tries) == 3
+
+
 def test_only_mails_with_listings_are_marked_read(monkeypatch):
     def mail(html):
         return f"From: alert@homegate.ch\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}".encode()
@@ -131,16 +178,20 @@ def test_only_mails_with_listings_are_marked_read(monkeypatch):
     seen = []
 
     class FakeIMAP:
-        def __init__(self, host): pass
+        def __init__(self, host, timeout): pass
         def __enter__(self): return self
         def __exit__(self, *exc): pass
         def login(self, user, password): pass
         def select(self, folder): pass
-        def search(self, *args): return "OK", [b" ".join(mails)]
+        def search(self, *args):
+            assert "UNSEEN" not in args  # a mail you opened first still counts
+            return "OK", [b" ".join(mails)]
         def fetch(self, num, what):
             assert "PEEK" in what
             return "OK", [(b"", mails[num])]
-        def store(self, num, *args): seen.append(num)
+        def store(self, num, *args):
+            assert email_alerts.DONE in args[1]
+            seen.append(num)
 
     monkeypatch.setattr(email_alerts.imaplib, "IMAP4_SSL", FakeIMAP)
     monkeypatch.setenv("PW", "x")

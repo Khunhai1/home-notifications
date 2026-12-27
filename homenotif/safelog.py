@@ -11,4 +11,6 @@ def describe(exc):
         what += f" {exc.response.status_code}"
     elif isinstance(exc, RuntimeError):  # raised by this project, with a message that is safe to show
         what += f": {exc}"
-    return what + "\n" + "".join(traceback.format_tb(exc.__traceback__))
+    what += "\n" + "".join(traceback.format_tb(exc.__traceback__))
+    earlier = exc.__cause__ or exc.__context__  # a failing clean-up otherwise hides the error that led to it
+    return what + (f"after {describe(earlier)}" if earlier else "")
