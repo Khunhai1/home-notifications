@@ -15,12 +15,15 @@ describe('parseFilter', () => {
 			maxRent: 0,
 			minRooms: 0,
 			minArea: 0,
-			days: 0
+			days: 0,
+			tags: [],
+			floor: '',
+			unmentioned: false
 		});
 	});
 
 	it('reads every filter', () => {
-		const f = parse('status=favorite&zone=2&source=flatfox&all=1&sort=ppm2&q=+balkon+&max_rent=1500&min_rooms=2.5&min_area=50&days=7');
+		const f = parse('status=favorite&zone=2&source=flatfox&all=1&sort=ppm2&q=+balkon+&max_rent=1500&min_rooms=2.5&min_area=50&days=7&tags=pets%2Cbalcony&floor=1up&unmentioned=1');
 		expect(f).toEqual({
 			status: 'favorite',
 			zone: 2,
@@ -31,14 +34,23 @@ describe('parseFilter', () => {
 			maxRent: 1500,
 			minRooms: 2.5,
 			minArea: 50,
-			days: 7
+			days: 7,
+			tags: ['balcony', 'pets'],
+			floor: '1up',
+			unmentioned: true
 		});
-		expect(extraFilterCount(f)).toBe(5);
+		expect(extraFilterCount(f)).toBe(8);
 	});
 
 	it('ignores invalid values instead of failing', () => {
 		const f = parse('status=deleted&zone=-1&sort=drop+table&max_rent=abc&min_rooms=-2&days=5');
 		expect([f.status, f.zone, f.sort, f.maxRent, f.minRooms, f.days]).toEqual(['', 0, 'newest', 0, 0, 0]);
+	});
+
+	it('reads tags in either form and ignores unknown ones', () => {
+		expect(parse('tags=lift&tags=garage').tags).toEqual(['garage', 'lift']);
+		const f = parse('tags=pool,constructor&floor=toString');
+		expect([f.tags, f.floor]).toEqual([[], '']);
 	});
 
 	it('caps the search text', () => {
@@ -49,8 +61,12 @@ describe('parseFilter', () => {
 describe('filterParams', () => {
 	it('leaves out defaults and round-trips', () => {
 		expect(filterParams(parse(''))).toBe('');
-		const query = 'zone=1&sort=price&max_rent=1400&days=3';
+		const query = 'zone=1&sort=price&max_rent=1400&days=3&tags=parking,lift&floor=0&unmentioned=1';
 		expect(parse(filterParams(parse(query)))).toEqual(parse(query));
+	});
+
+	it('drops the "not mentioned" option when nothing asks for a tag', () => {
+		expect(filterParams(parse('unmentioned=1'))).toBe('');
 	});
 
 	it('applies overrides', () => {

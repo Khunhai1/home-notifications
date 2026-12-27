@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -18,3 +18,6 @@ class Listing:
     lon: float | None = None
     image_url: str = ""
     published_at: str = ""
+    floor: int | None = None       # 0 = ground floor
+    features: list[str] = field(default_factory=list)  # what the site itself lists, see tags.py
+    homegate_id: str = ""          # the same flat's id on Homegate, when the site gives it

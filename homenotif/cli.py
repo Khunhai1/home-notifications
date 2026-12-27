@@ -115,7 +115,7 @@ def import_local(conn, toml_path, sqlite_path):
         text_fields = ("description", "city", "street", "image_url", "published_at")
         for row in rows:
             listing = Listing(**{k: "" if row[k] is None and k in text_fields else row[k]
-                                 for k in Listing.__dataclass_fields__})
+                                 for k in Listing.__dataclass_fields__ if k in row.keys()})
             # everything already known locally counts as notified
             copied += db.insert(conn, listing, bool(row["matched"]), None, silent=True, status=row["status"])
         with conn.transaction(), conn.cursor() as cur:  # keep the original dates, so the digest stays accurate
@@ -132,6 +132,7 @@ def main():
     sub.add_parser("digest", help="email everything matched in the last 24 hours")
     sub.add_parser("test-email", help="send a test email with a few stored matches")
     sub.add_parser("remerge", help="decide again which stored listings are duplicates")
+    sub.add_parser("retag", help="work out the tags of every stored listing again")
     sub.add_parser("zones", help="list the zones with the localities of each NPA")
     imp = sub.add_parser("import-local", help="copy settings and listings from an old local setup")
     imp.add_argument("--config", help="old config.toml")
@@ -151,6 +152,12 @@ def main():
         if args.command == "remerge":
             log.info("remerge: %d listings are no longer duplicates, %d new duplicates", *db.remerge(conn))
             return
+        if args.command in ("retag", "fetch"):
+            retagged = db.retag(conn)
+            if retagged or args.command == "retag":
+                log.info("tags: %d listings changed", retagged)
+            if args.command == "retag":
+                return
         cfg = config.load(conn)
         changed = db.rematch(conn, lambda listing: evaluate(listing, cfg))
         if changed:

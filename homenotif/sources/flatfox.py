@@ -14,6 +14,10 @@ CHUNK = 50
 DELAY = 1.0  # seconds between requests: Flatfox publishes no rate limit, so stay well below any
 USER_AGENT = "home-notifications (personal apartment alert; +https://github.com/Khunhai1/home-notifications)"
 
+# Flatfox's feature names -> ours (see tags.py)
+FEATURES = {"balconygarden": "balcony_or_garden", "parkingspace": "parking", "garage": "garage", "lift": "lift",
+            "petsallowed": "pets"}
+
 log = logging.getLogger(__name__)
 
 
@@ -69,6 +73,9 @@ def _to_listing(r):
         lon=r.get("longitude"),
         image_url=_absolute(cover.get("url_thumb_m") or cover.get("url")),
         published_at=r.get("published") or "",
+        floor=r.get("floor"),
+        features=[FEATURES[a["name"]] for a in r.get("attributes") or [] if a.get("name") in FEATURES],
+        homegate_id=r.get("smg_id") or "",
     )
 
 

@@ -264,6 +264,28 @@ def test_remerge(conn):
     assert db.pending(conn) == [] and db.remerge(conn) == (0, 0)
 
 
+def test_homegate_id_merges_despite_different_details(conn):
+    db.insert(conn, flat(rent=1420, rooms=2, zipcode=3011, homegate_id="400"), True, 1, silent=False)
+    db.insert(conn, flat(source="homegate", source_id="400", rent=1420, rooms=2.5, zipcode=3011), True, 1, silent=False)
+    db.insert(conn, flat(source="homegate", source_id="500", rent=990, rooms=3, zipcode=3011), True, 1, silent=False)
+    db.insert(conn, flat(source_id="2", rent=1000, rooms=3.5, zipcode=3011, homegate_id="500"), True, 1, silent=False)
+    assert duplicates(conn) == [("400", "1"), ("2", "500")]
+    assert db.remerge(conn) == (0, 0)
+    conn.execute("UPDATE listings SET duplicate_of = NULL")
+    assert db.remerge(conn) == (0, 2)
+    assert duplicates(conn) == [("400", "1"), ("2", "500")]
+
+
+def test_tags_are_stored_and_refreshed(conn):
+    db.insert(conn, flat(description="Balcon. Pas de place de parc.", floor=2, features=["lift"]), True, 1, silent=False)
+    stored = lambda: conn.execute("SELECT tags FROM listings").fetchone()["tags"]
+    first = stored()
+    assert {k: v["value"] for k, v in first.items()} == {"floor": 2, "balcony": True, "parking": False, "lift": True}
+    assert db.retag(conn) == 0
+    conn.execute("UPDATE listings SET tags = '{}'")
+    assert db.retag(conn) == 1 and stored() == first
+
+
 def test_silent_insert_is_not_announced(conn):
     assert db.insert(conn, flat(rent=2000, rooms=3, zipcode=3011), True, 1, silent=True)
     assert db.pending(conn) == []

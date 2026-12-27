@@ -2,8 +2,9 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import LeafletMap, { type MapPoint } from '$lib/LeafletMap.svelte';
-	import { extraFilterCount, filterParams, PERIODS, SORTS, type Status } from '$lib/filters';
+	import { extraFilterCount, filterParams, FLOORS, PERIODS, SORTS, TAG_FILTERS, type Status, type TagName } from '$lib/filters';
 	import { chf, when, zoneColor } from '$lib/format';
+	import { chips } from '$lib/tags';
 
 	let { data } = $props();
 
@@ -30,7 +31,8 @@
 		const params = new URLSearchParams();
 		for (const [k, v] of new FormData(e.currentTarget as HTMLFormElement)) {
 			const value = String(v).trim();
-			if (value && value !== '0' && !(k === 'sort' && value === 'newest')) params.set(k, value);
+			if (k === 'tags') params.set(k, [params.get(k), value].filter(Boolean).join(','));
+			else if (value && (value !== '0' || k === 'floor') && !(k === 'sort' && value === 'newest')) params.set(k, value);
 		}
 		goto(`?${params}`, { keepFocus: true, noScroll: true });
 	}
@@ -134,11 +136,44 @@
 							<option {value} selected={Number(value) === data.filter.days}>{label}</option>
 						{/each}
 					</select>
+					<select name="floor" onchange={submit} aria-label="Floor">
+						<option value="">Any floor</option>
+						{#each Object.entries(FLOORS) as [value, { label }] (value)}
+							<option {value} selected={value === data.filter.floor}>{label}</option>
+						{/each}
+					</select>
 					<button class="primary">Apply</button>
 					{#if extras}
-						<a href="?{query({ q: '', max_rent: '', min_rooms: '', min_area: '', days: '' })}">Clear</a>
+						<a href="?{query({ q: '', max_rent: '', min_rooms: '', min_area: '', days: '', tags: '', floor: '' })}">Clear</a>
 					{/if}
 				</div>
+				<fieldset class="tag-fields">
+					<legend class="meta">Must have</legend>
+					{#each Object.entries(TAG_FILTERS) as [value, label] (value)}
+						<label>
+							<input
+								type="checkbox"
+								name="tags"
+								{value}
+								checked={data.filter.tags.includes(value as TagName)}
+								onchange={submit}
+							/>
+							{label}
+						</label>
+					{/each}
+				</fieldset>
+				{#if data.filter.tags.length || data.filter.floor}
+					<label class="unmentioned">
+						<input
+							type="checkbox"
+							name="unmentioned"
+							value="1"
+							checked={data.filter.unmentioned}
+							onchange={submit}
+						/>
+						also show flats whose ad doesn't mention it
+					</label>
+				{/if}
 				<p class="meta">Listings with an unknown rent, room count or area are left out while that filter is set.</p>
 			</details>
 		</form>
@@ -193,6 +228,13 @@
 						{#if perM2(l)}<span class="per-m2">CHF {perM2(l)}/m²</span>{/if}
 					</div>
 					<div class="meta">{l.street} {l.zipcode ?? ''} {l.city}</div>
+					{#if chips(l.tags).length}
+						<div class="tags">
+							{#each chips(l.tags) as c (c.label)}
+								<span class="tag" class:no={c.no} title={c.why}>{c.label}</span>
+							{/each}
+						</div>
+					{/if}
 					<div class="meta">
 						{#if l.zone}<span class="badge zone">Zone {l.zone}</span>{/if}
 						<span class="badge">{l.source}</span>
@@ -241,6 +283,12 @@
 	.actions button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
 	.empty { color:var(--muted); padding:40px 0; text-align:center; }
 	.per-m2 { color:var(--muted); font-size:13px; margin-left:4px; white-space:nowrap; }
+	.tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+	.tag { font-size:12px; padding:1px 7px; border-radius:4px; background:var(--line); cursor:help; }
+	.tag.no { background:none; box-shadow:inset 0 0 0 1px var(--line); color:var(--muted); }
+	.tag-fields { display:flex; flex-wrap:wrap; gap:4px 14px; border:0; margin:10px 0 0; padding:0; font-size:14px; }
+	.tag-fields legend { padding:0; float:left; margin:0; }
+	.unmentioned { display:block; margin-top:6px; font-size:14px; }
 	details.more { flex-basis:100%; }
 	details.more summary { cursor:pointer; color:var(--accent); width:max-content; }
 	.more-fields { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }

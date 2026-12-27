@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg.types.numeric import FloatLoader
 
+from . import tags
 from .matching import find_original, fingerprint
 from .models import Listing
 
@@ -70,6 +72,21 @@ def rematch(conn, evaluate):
     return len(changes)
 
 
+def retag(conn):
+    """Work out the tags of every stored listing again, so better rules reach old listings too.
+    Returns how many changed."""
+    fields = ", ".join(Listing.__dataclass_fields__)
+    changes = []
+    for row in conn.execute(f"SELECT id, tags, {fields} FROM listings").fetchall():
+        new = tags.tag(_listing(row))
+        if new != row["tags"]:
+            changes.append((Jsonb(new), row["id"]))
+    if changes:
+        with conn.transaction(), conn.cursor() as cur:
+            cur.executemany("UPDATE listings SET tags = %s WHERE id = %s", changes)
+    return len(changes)
+
+
 def get_state(conn, key):
     row = conn.execute("SELECT value FROM state WHERE key = %s", (key,)).fetchone()
     return row["value"] if row else None
@@ -91,8 +108,21 @@ def over_budget(conn, source, max_rent):
     return {r["source_id"]: r["rent"] for r in rows}
 
 
+def _homegate_key(source, source_id, homegate_id):
+    """The Homegate id of the flat, if known: listings that share it are the same flat, whatever else differs."""
+    return source_id if source == "homegate" else homegate_id
+
+
 def _original(conn, l: Listing, fp):
     """The id of the stored listing that `l` is a duplicate of, or None."""
+    key = _homegate_key(l.source, l.source_id, l.homegate_id)
+    if key:
+        same = conn.execute(
+            "SELECT coalesce(duplicate_of, id) AS id FROM listings WHERE NOT (source = %s AND source_id = %s) "
+            "AND ((source = 'homegate' AND source_id = %s) OR homegate_id = %s) ORDER BY id LIMIT 1",
+            (l.source, l.source_id, key, key)).fetchone()
+        if same:
+            return same["id"]
     if not fp:
         return None
     groups = {}
@@ -107,16 +137,19 @@ def remerge(conn):
     Returns (listings no longer duplicates, new duplicates)."""
     split = merged = 0
     with conn.transaction():
-        rows = conn.execute("SELECT id, source, street, area, zipcode, rooms, rent, fingerprint, duplicate_of, status "
-                            "FROM listings ORDER BY id FOR UPDATE").fetchall()
-        by_fingerprint = {}
+        rows = conn.execute("SELECT id, source, source_id, homegate_id, street, area, zipcode, rooms, rent, fingerprint, "
+                            "duplicate_of, status FROM listings ORDER BY id FOR UPDATE").fetchall()
+        by_fingerprint, by_homegate = {}, {}
         for r in rows:
             fp = fingerprint(SimpleNamespace(**r))
             groups = by_fingerprint.setdefault(fp, {}) if fp else {}
-            original = find_original(r, groups)
+            key = _homegate_key(r["source"], r["source_id"], r["homegate_id"])
+            original = by_homegate.get(key) or find_original(r, groups)
             if r["duplicate_of"] is None and r["status"] != "new":
                 original = None  # you marked it: keep it visible
             groups.setdefault(original or r["id"], []).append(r)
+            if key:
+                by_homegate.setdefault(key, original or r["id"])
             if (fp, original) != (r["fingerprint"], r["duplicate_of"]):
                 conn.execute("UPDATE listings SET fingerprint = %s, duplicate_of = %s, "
                              "notified_at = COALESCE(notified_at, now()) WHERE id = %s", (fp, original, r["id"]))
@@ -144,7 +177,7 @@ def insert(conn, l: Listing, matched: bool, zone, silent: bool, status="new") ->
     fp = fingerprint(l)
     row = asdict(l) | {
         "published_at": l.published_at or None, "fingerprint": fp, "duplicate_of": _original(conn, l, fp),
-        "matched": matched, "zone": zone, "status": status,
+        "matched": matched, "zone": zone, "status": status, "tags": Jsonb(tags.tag(l)),
     }
     columns = ", ".join(row)
     values = ", ".join(f"%({k})s" for k in row)

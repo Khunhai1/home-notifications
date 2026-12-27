@@ -1,5 +1,6 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
-import type { ListingFilter, Status } from '$lib/filters';
+import { FLOORS, type ListingFilter, type Status } from '$lib/filters';
+import type { Tags } from '$lib/tags';
 import type { Criteria, ZoneInput } from './validation';
 
 export type Sql = NeonQueryFunction<false, false>;
@@ -24,6 +25,8 @@ export interface Listing {
 	zone: number | null;
 	status: Status;
 	also_on: { source: string; url: string }[];
+	/** its own tags, completed with those of its duplicates on other sites */
+	tags: Tags;
 }
 
 export interface Zone {
@@ -49,13 +52,20 @@ const iso = (v: unknown) => (v == null ? null : new Date(v as string | Date).toI
 /** Makes % and _ in user text match literally inside ILIKE. */
 const likeEscape = (text: string) => text.replace(/[\\%_]/g, (c) => '\\' + c);
 
-const listingsQuery = (sql: Sql, f: ListingFilter) => sql`
+const listingsQuery = (sql: Sql, f: ListingFilter) => {
+	const floor = f.floor ? FLOORS[f.floor] : null;
+	return sql`
 	SELECT l.id, l.source, l.url, l.title, l.rent, l.rooms, l.area, l.zipcode, l.city, l.street,
 	       l.lat, l.lon, l.image_url, COALESCE(l.published_at, l.first_seen) AS date, l.matched,
 	       l.zone, l.status,
 	       (SELECT COALESCE(json_agg(json_build_object('source', d.source, 'url', d.url) ORDER BY d.id), '[]')
-	          FROM listings d WHERE d.duplicate_of = l.id) AS also_on
+	          FROM listings d WHERE d.duplicate_of = l.id) AS also_on,
+	       t.tags
 	FROM listings l
+	CROSS JOIN LATERAL (
+		SELECT COALESCE((SELECT jsonb_object_agg(e.key, e.value ORDER BY d.id DESC)
+		                   FROM listings d, jsonb_each(d.tags) e WHERE d.duplicate_of = l.id), '{}') || l.tags AS tags
+	) t
 	WHERE l.duplicate_of IS NULL
 	  AND (${f.includeUnmatched} OR l.matched)
 	  AND (CASE WHEN ${f.status} = '' THEN l.status <> 'hidden' ELSE l.status = ${f.status} END)
@@ -67,6 +77,15 @@ const listingsQuery = (sql: Sql, f: ListingFilter) => sql`
 	  AND (${f.days}::int = 0 OR l.first_seen >= now() - make_interval(days => ${f.days}::int))
 	  AND (${f.q} = '' OR concat_ws(' ', l.title, l.description, l.street, l.city, l.zipcode::text)
 	                      ILIKE '%' || ${likeEscape(f.q)} || '%')
+	  AND (${floor === null} OR COALESCE((t.tags->'floor'->>'value')::int
+	                                     BETWEEN ${floor?.min ?? 0}::int AND ${floor?.max ?? 0}::int, ${f.unmentioned}))
+	  AND NOT EXISTS (
+		SELECT 1 FROM unnest(${f.tags}::text[]) AS wanted
+		WHERE NOT COALESCE(
+			-- a garage is a place to park too
+			CASE WHEN wanted = 'parking' AND (t.tags->'garage'->>'value')::boolean THEN true
+			     ELSE (t.tags->wanted->>'value')::boolean END,
+			${f.unmentioned}))
 	ORDER BY
 	  CASE WHEN ${f.sort} = 'price' THEN l.rent END ASC NULLS LAST,
 	  CASE WHEN ${f.sort} = 'price_desc' THEN l.rent END DESC NULLS LAST,
@@ -77,6 +96,7 @@ const listingsQuery = (sql: Sql, f: ListingFilter) => sql`
 	  CASE WHEN ${f.sort} = 'oldest' THEN COALESCE(l.published_at, l.first_seen) END ASC,
 	  COALESCE(l.published_at, l.first_seen) DESC
 	LIMIT 300`;
+};
 
 const zonesQuery = (sql: Sql) => sql`
 	SELECT z.position, z.name,
@@ -124,7 +144,8 @@ export async function dashboard(sql: Sql, filter: ListingFilter) {
 				matched: r.matched,
 				zone: num(r.zone),
 				status: r.status,
-				also_on: r.also_on
+				also_on: r.also_on,
+				tags: r.tags
 			})
 		),
 		sources: sources.map((r) => String(r.source)),
